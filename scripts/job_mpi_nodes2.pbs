@@ -1,0 +1,96 @@
+#!/bin/bash
+# Second attempt at the past-ten-nodes study, with diagnostics first. Run 1
+# (results/maze_mpi_nodes.o) FAILed every cross-node config launched with the
+# full 16-node hostfile, yet the same layouts worked from nodesweep.sh's
+# exact-size hostfiles up to 4 nodes, and everything beyond rack c03 failed;
+# measure() swallowed the error text. This job:
+#   1. prints each node's CPU model and tries the -march=native binary on it
+#      (catches "Illegal instruction" from mixed CPU generations),
+#   2. reruns the failing configs once each with full output visible,
+#   3. reruns the whole sweep with exact-size hostfiles, falling back to a
+#      -mtune=native (portable) build if the native one crashes anywhere,
+#      with a timeout per launch so a hang cannot eat the walltime.
+# Submit from the repo root:  qsub scripts/job_mpi_nodes2.pbs
+#PBS -N maze_mpi_nodes2
+#PBS -o ./results/maze_mpi_nodes2.o
+#PBS -e ./results/maze_mpi_nodes2.e
+#PBS -q shortCPUQ
+#PBS -l walltime=1:00:00
+#PBS -l select=16:ncpus=16:mpiprocs=16:mem=4gb
+#PBS -l place=scatter
+
+# foss/2023a = GCC 12.3.0 + OpenMPI 4.1.5 (gives gcc and mpicc/mpirun).
+module load foss/2023a
+cd "$PBS_O_WORKDIR"
+
+mpicc -O3 -march=native -Wall -Isrc -o maze_mpi          src/maze.c src/maze_mpi.c
+mpicc -O3 -mtune=native -Wall -Isrc -o maze_mpi_portable src/maze.c src/maze_mpi.c
+
+export OMP_NUM_THREADS=1
+
+# This OpenMPI doesn't read the PBS allocation (it sees only the first node), so
+# build a hostfile from $PBS_NODEFILE and hand it to every mpirun.
+HOSTFILE="$PBS_O_WORKDIR/hostfile.${PBS_JOBID%%.*}"
+sort "$PBS_NODEFILE" | uniq -c | awk '{print $2, "slots="$1}' > "$HOSTFILE"
+
+echo "==== 1. per-node census: CPU model + does the -march=native binary run ===="
+NATIVE_FAILS=0
+while read -r n _; do    # every mpirun gets </dev/null so it can't eat the loop's stdin
+    model=$(timeout 60 mpirun --host "$n" -np 1 grep -m1 'model name' /proc/cpuinfo </dev/null 2>&1 | grep -m1 'model name')
+    if timeout 60 mpirun --host "$n" -np 1 ./maze_mpi 500 500 7 </dev/null >/dev/null 2>&1; then
+        ok="native-ok  "
+    else
+        ok="NATIVE-FAILS"; NATIVE_FAILS=$((NATIVE_FAILS+1))
+    fi
+    echo "$n  $ok  ${model:-no cpu model output}"
+done < "$HOSTFILE"
+echo "native build fails on $NATIVE_FAILS node(s)"
+
+echo
+echo "==== 2. run-1 failing configs, one run each, full output ===="
+run1() {  # run1 LABEL NP HOSTFILE BINARY
+    echo "---- $1 ----"
+    timeout 300 mpirun --hostfile "$3" -np "$2" "$4" 4000 4000 1234
+    echo "exit=$?"
+}
+head -2  "$HOSTFILE" > hf2
+sed -n '5,8p' "$HOSTFILE" | awk '{print $1, "slots=1"}' > hf58
+run1 "A: np=32  full 16-node hostfile, native (FAILed in run 1)" 32 "$HOSTFILE" ./maze_mpi
+run1 "B: np=32  exact 2-node hostfile,  native"                  32 hf2         ./maze_mpi
+run1 "C: np=32  full 16-node hostfile, portable"                 32 "$HOSTFILE" ./maze_mpi_portable
+run1 "D: np=4   nodes 5-8 (1/node),    native"                    4 hf58        ./maze_mpi
+run1 "E: np=4   nodes 5-8 (1/node),    portable"                  4 hf58        ./maze_mpi_portable
+run1 "F: np=256 full 16-node hostfile, portable"                256 "$HOSTFILE" ./maze_mpi_portable
+echo "---- G: case A again with launch/mapping verbosity, last 80 lines ----"
+timeout 300 mpirun --mca plm_base_verbose 5 --mca rmaps_base_verbose 5 \
+    --hostfile "$HOSTFILE" -np 32 ./maze_mpi 4000 4000 1234 2>&1 | tail -80
+rm -f hf2 hf58
+
+echo
+echo "==== 3. sweeps: exact-size hostfiles, timeout per launch ===="
+BIN="$PBS_O_WORKDIR/maze_mpi"
+[ "$NATIVE_FAILS" -gt 0 ] && BIN="$PBS_O_WORKDIR/maze_mpi_portable"
+echo "binary: $BIN"
+export MAZE_MPI="$BIN"
+export MPIRUN="timeout 120 mpirun"
+export VERSIONS="mpi"
+export RUNS=7
+. ./scripts/common.sh
+
+sweep() {  # strong: fixed 16000x16000; weak: 8000 wide, 2000 rows per rank
+    for p in 1 16 32 64 128 192 256; do
+        head -n $(( (p + 15) / 16 )) "$HOSTFILE" > hf.sweep   # exactly the nodes p needs
+        if [ "$1" = strong ]; then W=16000; H=16000; else W=8000; H=$((2000*p)); fi
+        measure "mpi-$p" -- $MPIRUN --hostfile hf.sweep -np "$p" "$MAZE_MPI" "$W" "$H" "$SEED"
+    done
+    rm -f hf.sweep
+}
+echo "# strong scaling  16000x16000  runs=$RUNS"
+printf '%-8s %9s %9s %3s\n' worker mean std n
+sweep strong
+echo "# weak scaling  8000 wide, 2000 rows/worker  runs=$RUNS"
+printf '%-8s %9s %9s %3s\n' worker mean std n
+sweep weak
+./scripts/nodesweep.sh 16000 16000
+
+rm -f "$HOSTFILE"

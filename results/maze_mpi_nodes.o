@@ -1,0 +1,72 @@
+gcc (GCC) 12.3.0
+Copyright (C) 2022 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+==== allocation ====
+hpc3-c03-n06.unitn.it
+hpc3-c03-n07.unitn.it
+hpc3-c03-n08.unitn.it
+hpc3-c03-n11.unitn.it
+hpc3-c04-n06.unitn.it
+hpc3-c04-n07.unitn.it
+hpc3-c07-n03.unitn.it
+hpc3-c07-n10.unitn.it
+hpc3-c11-n06.unitn.it
+hpc3-c11-n23.unitn.it
+hpc3-c11-n25.unitn.it
+hpc3-c11-n26.unitn.it
+hpc3-c11-n29.unitn.it
+hpc3-c12-n26.unitn.it
+hpc3-c13-n06.unitn.it
+hpc3-c13-n11.unitn.it
+hostfile:
+hpc3-c03-n06.unitn.it slots=16
+hpc3-c03-n07.unitn.it slots=16
+hpc3-c03-n08.unitn.it slots=16
+hpc3-c03-n11.unitn.it slots=16
+hpc3-c04-n06.unitn.it slots=16
+hpc3-c04-n07.unitn.it slots=16
+hpc3-c07-n03.unitn.it slots=16
+hpc3-c07-n10.unitn.it slots=16
+hpc3-c11-n06.unitn.it slots=16
+hpc3-c11-n23.unitn.it slots=16
+hpc3-c11-n25.unitn.it slots=16
+hpc3-c11-n26.unitn.it slots=16
+hpc3-c11-n29.unitn.it slots=16
+hpc3-c12-n26.unitn.it slots=16
+hpc3-c13-n06.unitn.it slots=16
+hpc3-c13-n11.unitn.it slots=16
+-np 16 spans 1 nodes
+-np 32 spans 2 nodes
+-np 64 spans 4 nodes
+-np 128 spans 8 nodes
+-np 192 spans 12 nodes
+-np 256 spans 16 nodes
+====================
+# strong scaling  16000x16000  runs=7
+worker        mean       std   n
+mpi-1      10.1270    0.0127   7
+mpi-16      0.7115    0.0136   7
+mpi-32        FAIL         -   0
+mpi-64        FAIL         -   0
+mpi-128       FAIL         -   0
+mpi-192       FAIL         -   0
+mpi-256       FAIL         -   0
+# weak scaling  8000 wide, 2000 rows/worker  runs=7
+worker        mean       std   n
+mpi-1       0.6292    0.0006   7
+mpi-16      0.7722    0.0131   7
+mpi-32        FAIL         -   0
+mpi-64        FAIL         -   0
+mpi-128       FAIL         -   0
+mpi-192       FAIL         -   0
+mpi-256       FAIL         -   0
+# node sweep  16000x16000  runs=7  (same ranks, varying #nodes)
+config        mean       std   n
+16@1n       0.8232    0.0008   7
+16@4n       0.7383    0.0031   7
+16@16n        FAIL         -   0
+64@4n       0.2079    0.0181   7
+64@8n         FAIL         -   0
+64@16n        FAIL         -   0

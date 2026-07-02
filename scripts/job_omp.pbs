@@ -1,0 +1,30 @@
+#!/bin/bash
+# OpenMP maze generator: strong + weak scaling on ONE node (hpc3, 64 cores/node).
+# OpenMP is shared-memory, so it cannot cross nodes: 64 threads = one full node is
+# the ceiling. That ceiling is exactly what the MPI job removes by adding a second
+# node at 128 ranks, so this job is the single-node baseline for the comparison.
+# Submit from the repository root:  qsub scripts/job_omp.pbs
+#PBS -N maze_omp
+#PBS -o ./results/maze_omp.o
+#PBS -e ./results/maze_omp.e
+#PBS -q shortCPUQ
+#PBS -l walltime=0:30:00
+# One 64-core node; ompthreads must match ncpus.
+#PBS -l select=1:ncpus=64:ompthreads=64:mem=16gb
+
+# GCC 12.3.0 (the same compiler foss/2023a uses for the MPI build).
+module load GCC/12.3.0
+
+cd "$PBS_O_WORKDIR"
+gcc --version
+
+# Compile on the compute node so -march=native matches the run hardware.
+gcc -O3 -march=native -fopenmp -Wall -Isrc -o maze src/maze.c src/maze_omp.c
+
+echo "==== node ===="; hostname; echo "cores: $(nproc)"; echo "=============="
+
+export VERSIONS="omp"
+export RUNS=7
+export WORKERS="1 2 4 8 16 32 64"
+./scripts/strong.sh 16000 16000     # same 256 M-cell maze as the MPI run
+./scripts/weak.sh   8000  2000      # same 16 M cells/worker as the MPI run

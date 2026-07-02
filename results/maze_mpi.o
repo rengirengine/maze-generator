@@ -1,0 +1,42 @@
+gcc (GCC) 12.3.0
+Copyright (C) 2022 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+==== allocation ====
+hpc3-c12-n28.unitn.it
+hpc3-c12-n44.unitn.it
+hostfile:
+hpc3-c12-n28.unitn.it slots=64
+hpc3-c12-n44.unitn.it slots=64
+-np 64 lands on:
+     64 hpc3-c12-n28.unitn.it
+-np 128 lands on:
+     64 hpc3-c12-n28.unitn.it
+     64 hpc3-c12-n44.unitn.it
+====================
+# strong scaling  16000x16000  runs=7
+worker        mean       std   n
+mpi-1       9.2285    0.0312   7
+mpi-2       4.6432    0.0043   7
+mpi-4       2.3718    0.0092   7
+mpi-8       1.2175    0.0066   7
+mpi-16      0.6263    0.0009   7
+mpi-32      0.3182    0.0033   7
+mpi-64      0.1834    0.0124   7
+mpi-128     0.1667    0.0421   7
+# weak scaling  8000 wide, 2000 rows/worker  runs=7
+worker        mean       std   n
+mpi-1       0.5684    0.0020   7
+mpi-2       0.5770    0.0024   7
+mpi-4       0.5935    0.0085   7
+mpi-8       0.6100    0.0006   7
+mpi-16      0.6280    0.0007   7
+mpi-32      0.6293    0.0004   7
+mpi-64      0.7036    0.0192   7
+mpi-128     1.5496    0.0482   7
+# multi-node placement  16000x16000  runs=7  (same ranks, varying #nodes)
+config        mean       std   n
+64@1n       0.1838    0.0155   7
+64@2n       0.1783    0.0031   7
+128@2n      0.1560    0.0802   7

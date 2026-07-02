@@ -1,0 +1,80 @@
+#!/bin/bash
+# MPI maze generator on hpc3, scalability past ten nodes: strong + weak scaling
+# up to 256 ranks on 16 nodes, plus a fixed-rank node sweep (nodesweep.sh).
+# 16 ranks per node keeps the request schedulable (16 full 64-core nodes would
+# be 1024 cores). Submit from the repo root:  qsub scripts/job_mpi_nodes.pbs
+#
+# Lessons from runs 1-2 (job_mpi_nodes2.pbs, results/maze_mpi_nodes2.*) baked in:
+#   - With enough nodes the launcher spawns daemons through a tree of
+#     node-to-node ssh connections, which fails host-key verification between
+#     some racks. Fixed from both ends: --mca plm_rsh_no_tree_spawn 1 makes
+#     mpirun contact every node itself, and BEFORE SUBMITTING add this to
+#     ~/.ssh/config on the cluster (once):
+#         Host hpc3-*
+#             StrictHostKeyChecking accept-new
+#   - Every mpirun gets a hostfile with exactly the nodes it needs: handing
+#     the full 16-node hostfile to a 2-node run made ORTE touch, and trip
+#     over, all 16 nodes.
+#   - An allocation can contain a dead node (run 2 drew one), so each node is
+#     probed first and the sweep only uses nodes that pass.
+#   - -mtune=native, not -march=native: one binary must run on the mixed CPU
+#     models of a many-node allocation.
+#   - Every launch is wrapped in `timeout` so a wedged mpirun cannot eat the
+#     walltime.
+#PBS -N maze_mpi_nodes
+#PBS -o ./results/maze_mpi_nodes.o
+#PBS -e ./results/maze_mpi_nodes.e
+#PBS -q shortCPUQ
+#PBS -l walltime=1:00:00
+#PBS -l select=16:ncpus=16:mpiprocs=16:mem=4gb
+#PBS -l place=scatter
+
+# foss/2023a = GCC 12.3.0 + OpenMPI 4.1.5 (gives gcc and mpicc/mpirun).
+module load foss/2023a
+cd "$PBS_O_WORKDIR"
+mpicc --version
+mpicc -O3 -mtune=native -Wall -Isrc -o maze_mpi src/maze.c src/maze_mpi.c
+
+export OMP_NUM_THREADS=1
+export MPIRUN="timeout 120 mpirun --mca plm_rsh_no_tree_spawn 1"
+
+# Probe every allocated node with a tiny run and keep the ones that work.
+GOOD="$PBS_O_WORKDIR/goodnodes.${PBS_JOBID%%.*}"
+: > "$GOOD"
+echo "==== allocation probe ===="
+while read -r n; do    # </dev/null so mpirun can't eat the loop's stdin
+    if timeout 60 mpirun --mca plm_rsh_no_tree_spawn 1 --host "$n" -np 1 \
+           ./maze_mpi 500 500 7 </dev/null >/dev/null 2>&1; then
+        echo "$n" >> "$GOOD"; echo "$n ok"
+    else
+        echo "$n unreachable or crashing - dropped"
+    fi
+done < <(sort -u "$PBS_NODEFILE")
+NGOOD=$(wc -l < "$GOOD")
+echo "usable nodes: $NGOOD/16"
+echo "==========================="
+
+export VERSIONS="mpi"
+export RUNS=7
+export MAZE_MPI="$PBS_O_WORKDIR/maze_mpi"
+. ./scripts/common.sh
+
+sweep() {  # strong: fixed 16000x16000; weak: 8000 wide, 2000 rows per rank
+    for p in 1 16 32 64 128 192 256; do
+        nn=$(( (p + 15) / 16 ))
+        [ "$nn" -le "$NGOOD" ] || { echo "mpi-$p skipped: needs $nn nodes, have $NGOOD"; continue; }
+        head -n "$nn" "$GOOD" | awk '{print $1, "slots=16"}' > hf.sweep
+        if [ "$1" = strong ]; then W=16000; H=16000; else W=8000; H=$((2000*p)); fi
+        measure "mpi-$p" -- $MPIRUN --hostfile hf.sweep -np "$p" "$MAZE_MPI" "$W" "$H" "$SEED"
+    done
+    rm -f hf.sweep
+}
+echo "# strong scaling  16000x16000  runs=$RUNS"
+printf '%-8s %9s %9s %3s\n' worker mean std n
+sweep strong
+echo "# weak scaling  8000 wide, 2000 rows/worker  runs=$RUNS"
+printf '%-8s %9s %9s %3s\n' worker mean std n
+sweep weak
+NODELIST="$GOOD" ./scripts/nodesweep.sh 16000 16000
+
+rm -f "$GOOD"
