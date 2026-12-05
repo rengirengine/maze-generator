@@ -5,7 +5,7 @@
 #include <mpi.h>
 #include "maze.h"
 
-static uint64_t hash64(uint64_t value) {   // splitmix64, agreed border column
+static uint64_t hash64(uint64_t value) {   // splitmix64 finaliser, picks a border's opening
     value += 0x9E3779B97F4A7C15ull;
     value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ull;
     value = (value ^ (value >> 27)) * 0x94D049BB133111EBull;
@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
 
     if (argc < 3) {
-        if (rank == 0) fprintf(stderr, "how to use: %s width height [seed] [p]\n", argv[0]);
+        if (rank == 0) fprintf(stderr, "usage: %s width height [seed] [p]\n", argv[0]);
         MPI_Finalize();
         return 1;
     }
@@ -28,22 +28,21 @@ int main(int argc, char** argv) {
     uint64_t seed = argc > 3 ? strtoull(argv[3], NULL, 10) : 1234;
     int do_print = argc > 4 && argv[4][0] == 'p';
 
-    int rows_each = height / nprocs, leftover = height % nprocs;   // split rows over ranks
-    int row_start = rank * rows_each + (rank < leftover ? rank : leftover);
-    int row_end = row_start + rows_each + (rank < leftover ? 1 : 0);
+    int row_start, row_end;         // this rank's strip of rows
+    strip_rows(rank, nprocs, height, &row_start, &row_end);
     int my_rows = row_end - row_start;
 
     wall_right = malloc(my_rows * width);
     wall_down = malloc(my_rows * width);
     visited = calloc((size_t)my_rows * width, 1);
-    memset(wall_right, 1, my_rows * width);   // every wall closed to start
+    memset(wall_right, 1, my_rows * width);   // all walls closed at the start
     memset(wall_down, 1, my_rows * width);
 
     MPI_Barrier(MPI_COMM_WORLD);
     double start_time = MPI_Wtime();
 
     if (my_rows > 0) carve(0, my_rows, seed + (uint64_t)rank * 2654435761u + 1);   // local strip rows [0, my_rows)
-    if (my_rows > 0 && row_end < height) {   // upper rank opens one border wall, no message
+    if (my_rows > 0 && row_end < height) {   // the strip above a border opens it; no message needed
         int opening_col = hash64(seed + rank) % width;
         wall_down[(my_rows - 1) * width + opening_col] = 0;
     }
@@ -65,8 +64,8 @@ int main(int argc, char** argv) {
             displs = malloc(nprocs * sizeof(int));
             int offset = 0;
             for (int proc = 0; proc < nprocs; proc++) {   // bytes coming from each rank
-                int start = proc * rows_each + (proc < leftover ? proc : leftover);
-                int end = start + rows_each + (proc < leftover ? 1 : 0);
+                int start, end;
+                strip_rows(proc, nprocs, height, &start, &end);
                 counts[proc] = (end - start) * width;
                 displs[proc] = offset;
                 offset += counts[proc];

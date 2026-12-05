@@ -3,11 +3,11 @@
 #include "maze.h"
 
 int width;
-unsigned char* wall_right;   // right wall of each cell
-unsigned char* wall_down;    // bottom wall of each cell
+unsigned char* wall_right;   // wall on the right of each cell
+unsigned char* wall_down;    // wall below each cell
 unsigned char* visited;
 
-uint64_t next_rand(uint64_t* state) {   // xorshift64
+uint64_t next_rand(uint64_t* state) {   // xorshift64; the state must never be 0
     uint64_t x = *state;
     x ^= x << 13;
     x ^= x >> 7;
@@ -16,7 +16,15 @@ uint64_t next_rand(uint64_t* state) {   // xorshift64
     return x;
 }
 
-static void open_wall(int cell, int neighbour) {   // remove the wall between them
+/* Rows [row_start, row_end) of one strip when height rows are divided into
+   strips parts. The first height % strips strips get one extra row. */
+void strip_rows(int strip, int strips, int height, int* row_start, int* row_end) {
+    int rows_each = height / strips, leftover = height % strips;
+    *row_start = strip * rows_each + (strip < leftover ? strip : leftover);
+    *row_end = *row_start + rows_each + (strip < leftover ? 1 : 0);
+}
+
+static void open_wall(int cell, int neighbour) {   // removes the wall between two neighbours
     if (cell / width == neighbour / width) {       // same row -> a right wall
         if (neighbour > cell) wall_right[cell] = 0;
         else                  wall_right[neighbour] = 0;
@@ -27,7 +35,11 @@ static void open_wall(int cell, int neighbour) {   // remove the wall between th
     }
 }
 
-void carve(int row_start, int row_end, uint64_t seed) {   // randomized dfs over one strip
+/* Randomised depth-first search over the rows [row_start, row_end). The
+   search uses an explicit stack, so a strip with millions of cells cannot
+   overflow the call stack, and it never leaves its strip, which keeps the
+   threads or ranks independent of each other. */
+void carve(int row_start, int row_end, uint64_t seed) {
     int strip_cells = (row_end - row_start) * width;
     int* stack = malloc(strip_cells * sizeof(int));
     int stack_top = 0;
@@ -55,7 +67,7 @@ void carve(int row_start, int row_end, uint64_t seed) {   // randomized dfs over
         }
 
         if (count == 0) {
-            stack_top--;                // dead end -> step back
+            stack_top--;                // dead end: backtrack
             continue;
         }
 
@@ -67,7 +79,7 @@ void carve(int row_start, int row_end, uint64_t seed) {   // randomized dfs over
     free(stack);
 }
 
-void print_maze(int height) {   // ascii render to stdout
+void print_maze(int height) {   // ASCII drawing of the whole maze on stdout
     for (int col = 0; col < width; col++) fputs("+--", stdout);
     fputs("+\n", stdout);
     for (int row = 0; row < height; row++) {
